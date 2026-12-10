@@ -7,7 +7,7 @@ var HOMES = ['Aurora','Cygnus','Leo','Lynx','Lyra','Orion'];
 var NO_YP = 'No YP - errand';
 var OTHER = '__other__';
 var DONE_SECONDS = 4;
-var VERSION = 'v0.4';
+var VERSION = 'v0.5';
 
 // ---- Helpers --------------------------------------------------------------
 function el(id){ return document.getElementById(id); }
@@ -72,14 +72,28 @@ function load(){
     });
 }
 
+// A car is "lent" when it is out and the trip was signed out by a different home from the car's own.
+function lentTo(v){ return (v.out && !v.out.unlogged && v.out.home && v.out.home !== v.home) ? v.out.home : null; }
+
 function render(){
-  var vs = DATA.vehicles.slice().sort(function(a,b){ return String(a.reg).localeCompare(String(b.reg)); });
+  var byReg = function(a,b){ return String(a.reg).localeCompare(String(b.reg)); };
+  // Other homes' cars that THIS home has out right now: show them first, in the main list, so staff can check them back in here.
+  var borrowed = (DATA.otherVehicles||[]).filter(function(v){ return lentTo(v) === HOME; }).sort(byReg);
+  var own = DATA.vehicles.slice().sort(byReg);
+  var vs = borrowed.map(function(v){ v._borrowed = true; return v; }).concat(own);
   if (!vs.length){ el('cars').innerHTML = '<div class="loading">No cars are set up for '+esc(HOME)+'. Tell the office.</div>'; return; }
-  el('cars').innerHTML = vs.map(function(v,i){ return carCard(v, i, false); }).join('');
+  el('cars').innerHTML = vs.map(function(v,i){ return carCard(v, i, !!v._borrowed); }).join('');
   el('cars').onclick = carClick(vs, false);
 
-  // "Using another home's car?" - other homes' cars, grouped by home
-  var os = (DATA.otherVehicles||[]).slice();
+  // This home's own cars that another home is using: say so at the top.
+  var lent = own.filter(function(v){ return lentTo(v); });
+  el('lentNote').innerHTML = lent.map(function(v){
+    return '<div class="lent"><b>' + esc(v.reg) + '</b> is currently being used by <b>' + esc(lentTo(v)) + '</b>'
+      + (v.out.driver ? ' (' + esc(v.out.driver) + ', since ' + esc(shortTime(v.out.since)) + ')' : '') + '. ' + esc(lentTo(v)) + ' will check it back in.</div>';
+  }).join('');
+
+  // "Using another home's car?" - other homes' cars, grouped by home (not the ones already shown above)
+  var os = (DATA.otherVehicles||[]).filter(function(v){ return lentTo(v) !== HOME; });
   el('otherToggle').style.display = os.length ? 'block' : 'none';
   el('otherHint').textContent = 'Only take another home’s car if that home has agreed. The trip is logged under ' + HOME + ', and the car’s own home can see it is out.';
   el('otherCars').innerHTML = os.map(function(v,i){ return carCard(v, i, true); }).join('');
@@ -96,12 +110,16 @@ function carCard(v, i, other){
   var tag = other ? '<span class="ownerTag">' + esc(v.home) + '’s car</span><br>' : '';
   var desc = '<span class="desc">' + tag + '<b>'+colourDot(v.colour)+esc(v.colour||'')+'</b>'+esc([v.make,v.model].filter(Boolean).join(' '));
   if (v.out){
-    var where = (v.out.home && v.out.home !== (other ? v.home : HOME)) ? ' (' + esc(v.out.home) + ')' : (other && v.out.home ? ' (' + esc(v.out.home) + ')' : '');
-    var who = v.out.unlogged ? 'Left without being signed out' : 'Out with ' + esc(v.out.driver) + where;
-    // "I'm back" is offered to the home using the car and to the car's own home.
-    var canBack = !other || v.out.home === HOME;
-    return '<div class="car isout"><span class="plate">'+esc(v.reg)+'</span>'+desc+'<br><span class="badge gone">'+who+' since '+esc(shortTime(v.out.since))+'</span></span>'
-      + (canBack ? '<button class="backbtn" data-back="'+i+'">I\'m back &ndash; car is home</button>' : '') + '</div>';
+    var lent = lentTo(v);
+    var who;
+    if (v.out.unlogged) who = 'Left without being signed out';
+    else if (lent && lent !== HOME) who = 'In use by ' + esc(lent) + ' &ndash; ' + esc(v.out.driver);   // our car, another home has it
+    else who = 'Out with ' + esc(v.out.driver) + (other && lent !== HOME && v.out.home ? ' (' + esc(v.out.home) + ')' : '');
+    // "I'm back" belongs to the home that signed the car out. (If nobody signed it out, the car's own home can check it in.)
+    var canBack = v.out.unlogged ? !other : (v.out.home === HOME);
+    var backTxt = (lent === HOME) ? 'I\'m back &ndash; car returned' :'I\'m back &ndash; car is home';
+    return '<div class="car isout' + (lent === HOME ? ' borrowed' : '') + '"><span class="plate">'+esc(v.reg)+'</span>'+desc+'<br><span class="badge gone">'+who+' since '+esc(shortTime(v.out.since))+'</span></span>'
+      + (canBack ? '<button class="backbtn" data-back="'+i+'">'+backTxt+'</button>' : '') + '</div>';
   }
   return '<button class="car" data-i="'+i+'"><span class="plate">'+esc(v.reg)+'</span>'+desc+trackerBadge(v.tracker, other ? v.home : null)+'</span></button>';
 }
