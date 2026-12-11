@@ -2,9 +2,9 @@
 // so the Car Log is a separate app from the maintenance form.
 // Network-first: updates show straight away; the saved copy is used only when there is no signal.
 // Webhook calls (n8n) are never cached.
-const CACHE_VERSION = 'hhl-carlog-v5';
+const CACHE_VERSION = 'hhl-carlog-v6';
 const HOMES = ['aurora', 'cygnus', 'leo', 'lynx', 'lyra', 'orion'];
-const SHELL = ['./', './app.js', './app.css', './icon-192.png', './icon-512.png']
+const SHELL = ['./', './app.js', './app.css', './icon-192.png', './icon-512.png', './alert-icon.png', './alert-badge.png']
   .concat(HOMES.map(function (h) { return './' + h + '/'; }))
   .concat(HOMES.map(function (h) { return './' + h + '/manifest.json'; }));
 
@@ -43,7 +43,7 @@ self.addEventListener('push', function (event) {
   try { d = event.data ? event.data.json() : {}; } catch (e) { d = { body: event.data ? event.data.text() : '' }; }
   event.waitUntil(self.registration.showNotification(d.title || 'Car Log', {
     body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag, requireInteraction: true,
-    icon: './icon-192.png', badge: './icon-192.png', data: { url: d.url || './' }
+    icon: './alert-icon.png', badge: './alert-badge.png', data: { url: d.url || './' }
   }));
 });
 
