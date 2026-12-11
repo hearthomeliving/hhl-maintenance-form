@@ -7,7 +7,7 @@ var HOMES = ['Aurora','Cygnus','Leo','Lynx','Lyra','Orion'];
 var NO_YP = 'No YP - errand';
 var OTHER = '__other__';
 var DONE_SECONDS = 4;
-var VERSION = 'v0.6';
+var VERSION = 'v0.7';
 
 // ---- Helpers --------------------------------------------------------------
 function el(id){ return document.getElementById(id); }
@@ -52,6 +52,53 @@ function start(){
   show('s1');
   load();
   flushQueue();
+  pushBox();
+}
+
+// ---- Phone alerts (web push) ------------------------------------------------
+// A home phone can turn on alerts: it then gets a notification when one of this
+// home's cars leaves without being signed out.
+var PUSH_URL = 'https://ruthbloch.app.n8n.cloud/webhook/car-log-push-sub';
+var PUSH_KEY = 'BBEnjjH5uiTZLHR0Vvh8rXxg5KFUrRgVPKmHgyxgHUnUbJzO-g8z6UHZ69eWLkFF8gTe2I8ApfjzC5V4OBPFVSM';
+function keyBytes(s){ s = s.replace(/-/g,'+').replace(/_/g,'/'); while (s.length % 4) s += '='; var r = atob(s), a = new Uint8Array(r.length); for (var i=0;i<r.length;i++) a[i] = r.charCodeAt(i); return a; }
+function isIOS(){ return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+function isInstalled(){ return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+function pushSupported(){ return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+function pushBox(msg){
+  var box = el('pushBox'); if (!box || !HOME) return;
+  if (!pushSupported()){
+    box.innerHTML = (isIOS() && !isInstalled()) ? '<div class="pushnote">To get car alerts on this iPhone, open the Car Log from its <b>Home Screen icon</b>.</div>' : '';
+    return;
+  }
+  if (Notification.permission === 'denied'){ box.innerHTML = '<div class="pushnote">Car alerts are blocked on this phone. Allow notifications for this app in the phone settings to turn them on.</div>'; return; }
+  navigator.serviceWorker.ready.then(function(reg){ return reg.pushManager.getSubscription(); }).then(function(sub){
+    var on = sub && store('carlog_push_home') === HOME;
+    box.innerHTML = on
+      ? '<div class="pushnote on">&#128276; Car alerts are on for this phone' + (msg ? ' &ndash; ' + esc(msg) : '') + '. <button class="link" id="pushOff">Turn off</button></div>'
+      : '<button class="pushbtn" id="pushOn">&#128276; Turn on car alerts on this phone</button>' + (msg ? '<div class="pushnote">' + esc(msg) + '</div>' : '');
+    var b = el(on ? 'pushOff' : 'pushOn'); if (b) b.onclick = on ? pushOff : pushOn;
+  }).catch(function(){ box.innerHTML = ''; });
+}
+function pushSend(action, sub){
+  return fetch(PUSH_URL, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ home: HOME, action: action, sub: sub.toJSON ? sub.toJSON() : sub, device: navigator.userAgent.slice(0,120) }) })
+    .then(function(r){ if (!r.ok) throw new Error('save failed'); });
+}
+function pushOn(){
+  var b = el('pushOn'); if (b){ b.disabled = true; b.textContent = 'Turning on…'; }
+  Notification.requestPermission().then(function(p){
+    if (p !== 'granted') throw new Error('Notifications were not allowed.');
+    return navigator.serviceWorker.ready;
+  }).then(function(reg){
+    return reg.pushManager.getSubscription().then(function(s){ return s || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(PUSH_KEY) }); });
+  }).then(function(sub){
+    return pushSend('on', sub).then(function(){ store('carlog_push_home', HOME); pushBox('a test alert is on its way'); });
+  }).catch(function(e){ pushBox((e && e.message === 'Notifications were not allowed.') ? e.message : 'Could not turn on alerts. Check the signal and try again.'); });
+}
+function pushOff(){
+  navigator.serviceWorker.ready.then(function(reg){ return reg.pushManager.getSubscription(); }).then(function(sub){
+    if (!sub) return;
+    return pushSend('off', sub).catch(function(){}).then(function(){ return sub.unsubscribe(); });
+  }).then(function(){ store('carlog_push_home', null); pushBox(); }).catch(function(){ pushBox(); });
 }
 
 // ---- Load cars, staff, YPs ------------------------------------------------

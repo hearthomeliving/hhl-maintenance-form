@@ -2,7 +2,7 @@
 // so the Car Log is a separate app from the maintenance form.
 // Network-first: updates show straight away; the saved copy is used only when there is no signal.
 // Webhook calls (n8n) are never cached.
-const CACHE_VERSION = 'hhl-carlog-v4';
+const CACHE_VERSION = 'hhl-carlog-v5';
 const HOMES = ['aurora', 'cygnus', 'leo', 'lynx', 'lyra', 'orion'];
 const SHELL = ['./', './app.js', './app.css', './icon-192.png', './icon-512.png']
   .concat(HOMES.map(function (h) { return './' + h + '/'; }))
@@ -35,4 +35,23 @@ self.addEventListener('fetch', function (event) {
       });
     })
   );
+});
+
+// Phone alerts (web push) from the Car Log, e.g. "car left without being signed out".
+self.addEventListener('push', function (event) {
+  var d = {};
+  try { d = event.data ? event.data.json() : {}; } catch (e) { d = { body: event.data ? event.data.text() : '' }; }
+  event.waitUntil(self.registration.showNotification(d.title || 'Car Log', {
+    body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag, requireInteraction: true,
+    icon: './icon-192.png', badge: './icon-192.png', data: { url: d.url || './' }
+  }));
+});
+
+self.addEventListener('notificationclick', function (event) {
+  event.notification.close();
+  var url = (event.notification.data && event.notification.data.url) || './';
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    for (var i = 0; i < list.length; i++) { if (list[i].url.indexOf(url) === 0 && 'focus' in list[i]) return list[i].focus(); }
+    return self.clients.openWindow ? self.clients.openWindow(url) : null;
+  }));
 });
