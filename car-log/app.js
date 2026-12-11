@@ -7,7 +7,7 @@ var HOMES = ['Aurora','Cygnus','Leo','Lynx','Lyra','Orion'];
 var NO_YP = 'No YP - errand';
 var OTHER = '__other__';
 var DONE_SECONDS = 4;
-var VERSION = 'v0.5';
+var VERSION = 'v0.6';
 
 // ---- Helpers --------------------------------------------------------------
 function el(id){ return document.getElementById(id); }
@@ -26,6 +26,7 @@ function trackerBadge(t, ownHome){
   if (t.status === 'moving') return '<br><span class="badge warn">Tracker: on the move</span>';
   return '';
 }
+function dayTxt(ymd){ var d=new Date(String(ymd)+'T12:00:00Z'); return isNaN(d) ? String(ymd) : d.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}); }
 function normHome(h){ h=String(h||'').trim().toLowerCase().replace(/\s*house$/,''); for(var i=0;i<HOMES.length;i++) if(HOMES[i].toLowerCase()===h) return HOMES[i]; return null; }
 
 // ---- Which home? ----------------------------------------------------------
@@ -60,7 +61,7 @@ function load(){
   if (cached){ try{ DATA = JSON.parse(cached); render(); }catch(e){} }
   fetch(DATA_URL + '?home=' + encodeURIComponent(HOME), {cache:'no-store'})
     .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); })
-    .then(function(j){ DATA = { vehicles:j.vehicles||[], otherVehicles:j.otherVehicles||[], staff:j.staff||[], yps:j.yps||[] }; store(cacheKey, JSON.stringify(DATA)); render(); })
+    .then(function(j){ DATA = { vehicles:j.vehicles||[], otherVehicles:j.otherVehicles||[], lentAway:j.lentAway||[], staff:j.staff||[], yps:j.yps||[] }; store(cacheKey, JSON.stringify(DATA)); render(); })
     .catch(function(){
       // Main feed not ready / offline: fall back to the fleet feed for the cars.
       if (cached) return;
@@ -87,10 +88,15 @@ function render(){
 
   // This home's own cars that another home is using: say so at the top.
   var lent = own.filter(function(v){ return lentTo(v); });
-  el('lentNote').innerHTML = lent.map(function(v){
+  var notes = lent.map(function(v){
     return '<div class="lent"><b>' + esc(v.reg) + '</b> is currently being used by <b>' + esc(lentTo(v)) + '</b>'
       + (v.out.driver ? ' (' + esc(v.out.driver) + ', since ' + esc(shortTime(v.out.since)) + ')' : '') + '. ' + esc(lentTo(v)) + ' will check it back in.</div>';
-  }).join('');
+  });
+  // This home's own cars the office has lent to another home for a while.
+  (DATA.lentAway||[]).forEach(function(l){
+    notes.push('<div class="lent"><b>' + esc(l.reg) + '</b> has been lent to <b>' + esc(l.to) + '</b> by the office' + (l.until ? ' until ' + esc(dayTxt(l.until)) : '') + '.</div>');
+  });
+  el('lentNote').innerHTML = notes.join('');
 
   // "Using another home's car?" - other homes' cars, grouped by home (not the ones already shown above)
   var os = (DATA.otherVehicles||[]).filter(function(v){ return lentTo(v) !== HOME; });
@@ -108,7 +114,12 @@ function render(){
 // One car card. `other` = a car from another home (shown under "Using another home's car?").
 function carCard(v, i, other){
   var tag = other ? '<span class="ownerTag">' + esc(v.home) + '’s car</span><br>' : '';
+  if (v.lent && !other) tag = '<span class="ownerTag">Lent from ' + esc(v.lent.from) + (v.lent.until ? ' until ' + esc(dayTxt(v.lent.until)) : '') + '</span><br>';
   var desc = '<span class="desc">' + tag + '<b>'+colourDot(v.colour)+esc(v.colour||'')+'</b>'+esc([v.make,v.model].filter(Boolean).join(' '));
+  if (v.outOfAction && !v.out){
+    // Office has marked it Out of Action: show it, but it cannot be picked.
+    return '<div class="car isout ooa"><span class="plate">'+esc(v.reg)+'</span>'+desc+'<br><span class="badge gone">Out of action'+(v.outOfAction.reason ? ' &ndash; '+esc(v.outOfAction.reason) : '')+'</span></span></div>';
+  }
   if (v.out){
     var lent = lentTo(v);
     var who;
@@ -213,6 +224,7 @@ function rejected(rec, errs, detail){
   }
   var msg;
   if (errs.indexOf('already_out') >= 0) msg = rec.registration + ' is already signed out' + (detail.driver && !detail.unlogged ? ' by ' + detail.driver : '') + (detail.home && detail.home !== HOME ? ' (' + detail.home + ')' : '') + (detail.since ? ' since ' + shortTime(detail.since) : '') + '. It must be checked back in first. Please pick another car.';
+  else if (errs.indexOf('out_of_action') >= 0) msg = rec.registration + ' has been marked out of action by the office' + (detail.reason ? ' (' + detail.reason + ')' : '') + '. Please pick another car.';
   else if (errs.indexOf('car not at this home') >= 0) msg = rec.registration + ' is no longer listed for ' + HOME + '. Please tell the office.';
   else msg = 'Not saved: ' + (errs.join(', ') || 'please check and try again') + '.';
   note('bad', msg);
